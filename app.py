@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
 import argparse
+import re
 import secrets
 
 from harness import CATEGORIAS, revisar
@@ -124,14 +125,29 @@ class Handler(BaseHTTPRequestHandler):
             self.responder("Formato inválido.", 415)
             return
         try:
-            campos = parse_qs(self.rfile.read(tamanho).decode("utf-8"), keep_blank_values=True, max_num_fields=8)
+            raw = self.rfile.read(tamanho)
+            if len(raw) != tamanho:
+                raise ValueError("Incomplete body")
+            formulario = raw.decode("utf-8")
+            # PT-BR: Rejeita escapes inválidos e bytes não UTF-8 sem substituí-los.
+            # EN: Reject malformed escapes and invalid UTF-8 rather than silently replacing bytes.
+            if re.search(r"%(?![0-9a-fA-F]{2})", formulario):
+                raise ValueError("Malformed percent encoding")
+            campos = parse_qs(formulario, keep_blank_values=True, strict_parsing=True,
+                              errors="strict", max_num_fields=8)
         except (ValueError, UnicodeError):
             self.responder("Formulário inválido.", 400)
             return
         if campos.get("token") != [TOKEN]:
             self.responder("Formulário expirado. Volte à página inicial.", 403)
             return
-        objetivo = campos.get("objetivo", [""])[0]
+        # PT-BR: Cada campo deve ter um único valor para evitar interpretações ambíguas.
+        # EN: Require exactly one value per submitted field to prevent ambiguous interpretation.
+        if ("objetivo" not in campos or not campos.keys() <= {"token", "objetivo", "criterios"}
+                or any(len(valores) != 1 for valores in campos.values())):
+            self.responder("Formulário inválido.", 400)
+            return
+        objetivo = campos["objetivo"][0]
         criterios = campos.get("criterios", [""])[0]
         try:
             resultado = revisar(objetivo, criterios)

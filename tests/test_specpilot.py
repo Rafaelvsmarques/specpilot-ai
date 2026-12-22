@@ -36,7 +36,11 @@ class TestModelo(unittest.TestCase):
         self.assertIsNone(self.modelo.prever("login").categoria)
 
     def test_previsao_deterministica(self):
-        self.assertEqual(self.modelo.prever("restringir acesso perfil"), self.modelo.prever("restringir acesso perfil"))
+        texto = "restringir acesso perfil"
+        previsao = self.modelo.prever(texto)
+        self.assertEqual(previsao.categoria, "acesso")
+        self.assertEqual(previsao.termos, ("restringir", "acesso", "perfil"))
+        self.assertEqual(previsao, Classificador().prever(texto))
 
     def test_pontuacao_limitada(self):
         self.assertTrue(0 < self.modelo.prever("validar formato de dados").pontuacao <= 1)
@@ -109,6 +113,24 @@ class TestHTTP(unittest.TestCase):
         with self.assertRaises(HTTPError) as ctx:
             self.post("Cadastrar novo produto", "", token="incorreto")
         self.assertEqual(ctx.exception.code, 403)
+
+    def test_formulario_ambiguo_rejeitado(self):
+        valido = [("token", TOKEN), ("objetivo", "Cadastrar novo produto"), ("criterios", "")]
+        for campo in [("objetivo", "outro requisito"), ("criterios", "outro critério"), ("extra", "x")]:
+            with self.subTest(campo=campo[0]):
+                request = Request(self.url + "/revisar", data=urlencode(valido + [campo]).encode())
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen(request, timeout=5)
+                self.assertEqual(ctx.exception.code, 400)
+
+    def test_codificacao_invalida_rejeitada(self):
+        base = urlencode({"token": TOKEN, "objetivo": "Cadastrar novo produto"})
+        for criterio in ("%FF", "%", "%GG"):
+            with self.subTest(criterio=criterio):
+                request = Request(self.url + "/revisar", data=(base + "&criterios=" + criterio).encode())
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen(request, timeout=5)
+                self.assertEqual(ctx.exception.code, 400)
 
     def test_422_entrada_invalida(self):
         with self.assertRaises(HTTPError) as ctx:
